@@ -248,6 +248,13 @@ public sealed partial class RoutineParameterDirection
 }
 ```
 
+To use the automatically generated variable name with equivalent values, pass the
+equivalents by name:
+
+```cs
+[StringEnum("int4", equivalentValues: ["Int4", "int", "integer"])]
+```
+
 ## Reporting Issues and Contributing
 
 Issues for this project are tracked on [IssueTracker](https://issues.tcflanagan.net/string-enum-generator). If you encounter any bugs or have feature requests, please submit them there.

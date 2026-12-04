@@ -52,3 +52,11 @@ Rule ID | Category | Severity | Notes
 --------|----------|----------|---------------------
 SEG009  | Syntax   | Error    | Duplicate order
 SEG010  | Syntax   | Error    | Implicit order overflow
+
+## Release 1.2.2
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|---------------------
+SEG011  | Syntax   | Error    | Invalid constructor arguments
