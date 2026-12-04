@@ -68,7 +68,6 @@ public class StringEnumGenerator : IIncrementalGenerator
                 long nextOrder = 0;
                 foreach (AttributeData attr in attrs)
                 {
-                    var curr = new List<string>();
                     int? explicitOrder = null;
                     foreach (KeyValuePair<string, TypedConstant> namedArg in attr.NamedArguments)
                     {
@@ -87,24 +86,55 @@ public class StringEnumGenerator : IIncrementalGenerator
                     }
                     nextOrder = effectiveOrder + 1;
 
-                    foreach (TypedConstant arg in attr.ConstructorArguments)
+                    ImmutableArray<TypedConstant> args = attr.ConstructorArguments;
+
+                    if (args.IsDefaultOrEmpty)
                     {
-                        if (arg.Kind == TypedConstantKind.Array)
+                        sourceProductionContext.ReportDiagnostic(Diagnostic.Create(s_noValue, classDecl.GetLocation()));
+                        hasError = true;
+                        break;
+                    }
+
+                    if (args.Length != 3 ||
+                        args[0].Kind != TypedConstantKind.Primitive ||
+                        args[1].Kind != TypedConstantKind.Primitive ||
+                        args[2].Kind != TypedConstantKind.Array ||
+                        (args[0].Value is not null && args[0].Value is not string) ||
+                        (args[1].Value is not null && args[1].Value is not string))
+                    {
+                        sourceProductionContext.ReportDiagnostic(Diagnostic.Create(s_invalidArguments, classDecl.GetLocation()));
+                        hasError = true;
+                        break;
+                    }
+
+                    if (args[0].Value is not string text)
+                    {
+                        sourceProductionContext.ReportDiagnostic(Diagnostic.Create(s_emptyText, classDecl.GetLocation()));
+                        hasError = true;
+                        break;
+                    }
+
+                    string? variableName = (string?)args[1].Value;
+                    var equivalents = new List<string>();
+                    if (!args[2].IsNull)
+                    {
+                        foreach (TypedConstant equivalent in args[2].Values)
                         {
-                            foreach (TypedConstant tc in arg.Values)
+                            if (equivalent.Kind != TypedConstantKind.Primitive || equivalent.Value is not string value)
                             {
-                                if (tc.Value is string s)
-                                {
-                                    curr.Add(s);
-                                }
+                                sourceProductionContext.ReportDiagnostic(Diagnostic.Create(s_invalidArguments, classDecl.GetLocation()));
+                                hasError = true;
+                                break;
                             }
-                        }
-                        else if (arg.Value is string s)
-                        {
-                            curr.Add(s);
+                            equivalents.Add(value);
                         }
                     }
-                    StringEnumOption option = ToStringEnumOption(curr, (int)effectiveOrder);
+                    if (hasError)
+                    {
+                        break;
+                    }
+
+                    StringEnumOption option = ToStringEnumOption(text, variableName, equivalents, (int)effectiveOrder);
 
                     if (option.Error != null)
                     {
@@ -190,6 +220,9 @@ public class StringEnumGenerator : IIncrementalGenerator
         sb.AppendLine(CultureInfo.InvariantCulture, $"[GeneratedCode(\"TcfOss.StringEnumGenerator\", \"{s_toolVersion}\")]");
         sb.AppendLine(CultureInfo.InvariantCulture, $"public sealed partial class {name} : IStringEnum<{name}>, IEquatable<{name}>, IComparable<{name}>, IComparable");
         sb.AppendLine("{");
+        sb.AppendLine("    /// <summary>");
+        sb.AppendLine("    /// A standard enum for " + name + ", useful for pattern matching.");
+        sb.AppendLine("    /// </summary>");
         sb.AppendLine("    public enum ValueKind");
         sb.AppendLine("    {");
         for (int i = 0; i < values.Count; i++)
@@ -214,8 +247,17 @@ public class StringEnumGenerator : IIncrementalGenerator
         sb.AppendLine("    private readonly string _text;");
         sb.AppendLine("    private readonly int _order;");
         sb.AppendLine();
+        sb.AppendLine("    /// <summary>");
+        sb.AppendLine("    /// The text representation of the " + name + " instance.");
+        sb.AppendLine("    /// </summary>");
         sb.AppendLine("    public string Text => _text;");
+        sb.AppendLine("    /// <summary>");
+        sb.AppendLine("    /// The order of the " + name + " instance.");
+        sb.AppendLine("    /// </summary>");
         sb.AppendLine("    public int Order => _order;");
+        sb.AppendLine("    /// <summary>");
+        sb.AppendLine("    /// The <see cref=\"ValueKind\"/> of the " + name + " instance.");
+        sb.AppendLine("    /// </summary>");
         sb.AppendLine("    public ValueKind Kind => (ValueKind)_order;");
         sb.AppendLine();
         sb.AppendLine(CultureInfo.InvariantCulture, $"    private {name}(string text, int order)");
@@ -229,6 +271,12 @@ public class StringEnumGenerator : IIncrementalGenerator
         sb.AppendLine("        return _text;");
         sb.AppendLine("    }");
         sb.AppendLine();
+        sb.AppendLine("    /// <summary>");
+        sb.AppendLine("    /// Parses the specified string to its corresponding " + name + " instance.");
+        sb.AppendLine("    /// </summary>");
+        sb.AppendLine("    /// <param name=\"text\">The string to parse.</param>");
+        sb.AppendLine("    /// <returns>The corresponding " + name + " instance.</returns>");
+        sb.AppendLine("    /// <exception cref=\"ArgumentException\">Thrown when the specified string does not correspond to any " + name + " instance.</exception>");
         sb.AppendLine("    public static " + name + " Parse(string text)");
         sb.AppendLine("    {");
         sb.AppendLine("        return text.ToUpperInvariant() switch");
@@ -247,6 +295,12 @@ public class StringEnumGenerator : IIncrementalGenerator
         sb.AppendLine("        }; ");
         sb.AppendLine("    }");
         sb.AppendLine();
+        sb.AppendLine("    /// <summary>");
+        sb.AppendLine("    /// Converts a string to its corresponding " + name + " instance case-insensitively. A return value indicates whether the conversion succeeded.");
+        sb.AppendLine("    /// </summary>");
+        sb.AppendLine("    /// <param name=\"text\">The string to convert.</param>");
+        sb.AppendLine("    /// <param name=\"value\">When this method returns, contains the " + name + " instance if the conversion succeeded, or null if it failed.</param>");
+        sb.AppendLine("    /// <returns>True if the conversion succeeded; otherwise, false.</returns>");
         sb.AppendLine("    public static bool TryParse(string text, [NotNullWhen(true)] out " + name + "? value)");
         sb.AppendLine("    {");
         sb.AppendLine("        try");
@@ -289,6 +343,9 @@ public class StringEnumGenerator : IIncrementalGenerator
 
         for (int i = 0; i < values.Count; i++)
         {
+            sb.AppendLine("    /// <summary>");
+            sb.AppendLine("    /// Representation of value <c>" + values[i].Text + "</c>.");
+            sb.AppendLine("    /// </summary>");
             sb.AppendLine(CultureInfo.InvariantCulture, $"    public static readonly {name} {values[i].VariableName} = new(\"{values[i].Text}\", {values[i].Order});");
         }
 
@@ -297,36 +354,23 @@ public class StringEnumGenerator : IIncrementalGenerator
         return sb.ToString();
     }
 
-    private static StringEnumOption ToStringEnumOption(List<string> values, int order)
+    private static StringEnumOption ToStringEnumOption(string text, string? variableName, List<string> equivalents, int order)
     {
-        if (values.Count == 0)
+        if (variableName is null)
         {
-            return new StringEnumOption("", "", -1) { Error = s_noValue };
-        }
-
-        StringEnumOption result;
-        if (values.Count == 1)
-        {
-            string variableName = values[0].ToVariableName();
+            variableName = text.ToVariableName();
             IdentifierError error = variableName.IsValidCSharpIdentifier();
             if (error != IdentifierError.None)
             {
-                return new StringEnumOption(values[0], variableName, -1)
+                return new StringEnumOption(text, variableName, -1)
                 {
                     Error = s_cannotConstructVariableName,
-                    ErrorArgs = new ValueArray<string>([values[0]])
+                    ErrorArgs = new ValueArray<string>([text])
                 };
             }
-            result = new StringEnumOption(values[0], variableName, order);
         }
-        else if (values.Count == 2)
-        {
-            result = new StringEnumOption(values[0], values[1], order);
-        }
-        else
-        {
-            result = new StringEnumOption(values[0], values[1], order, new ValueArray<string>([.. values[2..]]));
-        }
+
+        StringEnumOption result = new(text, variableName, order, new ValueArray<string>([.. equivalents]));
 
         if (string.IsNullOrWhiteSpace(result.Text))
         {
@@ -426,6 +470,15 @@ public class StringEnumGenerator : IIncrementalGenerator
         id: "SEG010",
         title: "StringEnum generation error: Order overflow",
         messageFormat: "Implicit order exceeds Int32.MaxValue; specify an explicit Order",
+        category: "Syntax",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    private static readonly DiagnosticDescriptor s_invalidArguments = new(
+        id: "SEG011",
+        title: "StringEnum generation error: Invalid arguments",
+        messageFormat: "StringEnum attribute has invalid constructor arguments",
         category: "Syntax",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true

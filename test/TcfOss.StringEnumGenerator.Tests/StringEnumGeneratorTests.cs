@@ -211,6 +211,84 @@ public class StringEnumGeneratorTests
         Assert.Null(tryParseArgsFails[1]);
     }
 
+    [Theory]
+    [InlineData("""("OPTION B", equivalentValues: [ "OPTIONB", "Option2" ])""")]
+    [InlineData("""("OPTION B", null, "OPTIONB", "Option2")""")]
+    public void GenerateSourceFromAttribute_ImplicitNamePreservesEquivalents(string arguments)
+    {
+        string source = $$"""
+            using TcfOss.StringEnumGenerator;
+            [StringEnum{{arguments}}]
+            public sealed partial class MyOptionsTest { }
+            """;
+
+        Type enumType = CompileGeneratedType(source, "MyOptionsTest");
+        object option = enumType.GetField("OptionB")!.GetValue(null)!;
+        MethodInfo parse = enumType.GetMethod("Parse")!;
+
+        Assert.Same(option, parse.Invoke(null, ["OPTION B"]));
+        Assert.Same(option, parse.Invoke(null, ["OPTIONB"]));
+        Assert.Same(option, parse.Invoke(null, ["Option2"]));
+    }
+
+    [Fact]
+    public void GenerateSourceFromAttribute_NullEquivalentsArray()
+    {
+        string source = """
+            using TcfOss.StringEnumGenerator;
+            [StringEnum("TEST", "TestName", null)]
+            public sealed partial class MyOptionsTest { }
+            """;
+
+        Type enumType = CompileGeneratedType(source, "MyOptionsTest");
+        object option = enumType.GetField("TestName")!.GetValue(null)!;
+        Assert.Same(option, enumType.GetMethod("Parse")!.Invoke(null, ["TEST"]));
+    }
+
+    [Theory]
+    [InlineData("null", "SEG002")]
+    [InlineData("\"TEST\", \"TestName\", new string[] { null }", "SEG011")]
+    public void Generate_Error_InvalidConstructorArgument(string arguments, string expectedDiagnostic)
+    {
+        string source = $$"""
+            using TcfOss.StringEnumGenerator;
+            [StringEnum({{arguments}})]
+            public sealed partial class MyOptionsTest { }
+            """;
+
+        GeneratorRunResult result = RunGenerator(source).Results.Single();
+        Assert.Equal(expectedDiagnostic, Assert.Single(result.Diagnostics).Id);
+        Assert.Empty(result.GeneratedSources);
+    }
+
+    [Theory]
+    [InlineData("string value", "\"TEST\"")]
+    [InlineData("System.Type value, string name, string[] equivalents", "typeof(string), \"Name\", null")]
+    [InlineData("string value, System.Type name, string[] equivalents", "\"TEST\", typeof(string), null")]
+    [InlineData("string value, string name, string equivalents", "\"TEST\", \"Name\", \"Alias\"")]
+    [InlineData("int value, string name, string[] equivalents", "42, \"Name\", null")]
+    [InlineData("string value, int name, string[] equivalents", "\"TEST\", 42, null")]
+    [InlineData("string value, string name, params object[] equivalents", "\"TEST\", \"Name\", typeof(string)")]
+    public void Generate_Error_UnexpectedConstructorShape(string parameters, string arguments)
+    {
+        string source = $$"""
+            [System.AttributeUsage(System.AttributeTargets.Class)]
+            public sealed class StringEnumAttribute : System.Attribute
+            {
+                public StringEnumAttribute({{parameters}}) { }
+            }
+
+            [StringEnum({{arguments}})]
+            public sealed partial class MyOptionsTest { }
+            """;
+
+        GeneratorRunResult result = RunGenerator(source).Results.Single();
+        Diagnostic diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal("SEG011", diagnostic.Id);
+        Assert.Equal("StringEnum attribute has invalid constructor arguments", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Empty(result.GeneratedSources);
+    }
+
     [Fact]
     public void Generate_Error_NoArguments()
     {
